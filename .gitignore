@@ -1,0 +1,18 @@
+# OS junk
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Editors / tooling
+.vscode/
+.idea/
+*.log
+
+# Playwright MCP artifacts (created during local DOM checks)
+.playwright-mcp/
+
+# Node (not used here, just in case)
+node_modules/
+
+# Build / packaging artifacts
+*.zip

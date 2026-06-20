@@ -1,0 +1,63 @@
+{
+  "manifest_version": 3,
+  "name": "AnimePahe One-Click Downloader",
+  "version": "0.1.0",
+  "description": "Turns the animepahe download flow (pahe.win → kwik → mp4) into a single click on the episode page.",
+  "permissions": ["downloads", "tabs", "storage"],
+  "host_permissions": [
+    "*://animepahe.com/*",
+    "*://animepahe.org/*",
+    "*://animepahe.si/*",
+    "*://animepahe.pw/*",
+    "*://animepahe.ru/*",
+    "*://animepahe.moe/*",
+    "*://animepahe.ac/*",
+    "*://animepahe.im/*",
+    "*://pahe.win/*",
+    "*://kwik.cx/*",
+    "*://kwik.si/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "*://animepahe.com/play/*",
+        "*://animepahe.org/play/*",
+        "*://animepahe.si/play/*",
+        "*://animepahe.pw/play/*",
+        "*://animepahe.ru/play/*",
+        "*://animepahe.moe/play/*",
+        "*://animepahe.ac/play/*",
+        "*://animepahe.im/play/*"
+      ],
+      "js": ["config.js", "content-play.js"],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": ["*://pahe.win/*"],
+      "js": ["config.js", "content-pahe.js"],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": ["*://pahe.win/*"],
+      "js": ["content-pahe-main.js"],
+      "run_at": "document_start",
+      "world": "MAIN"
+    },
+    {
+      "matches": ["*://kwik.cx/*", "*://kwik.si/*"],
+      "js": ["config.js", "content-kwik.js"],
+      "run_at": "document_idle"
+    }
+  ],
+  "action": {
+    "default_title": "AnimePahe One-Click Downloader"
+  },
+  "icons": {
+    "16": "icons/16.png",
+    "48": "icons/48.png",
+    "128": "icons/128.png"
+  }
+}
