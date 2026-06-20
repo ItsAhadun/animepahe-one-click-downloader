@@ -120,9 +120,10 @@ chrome.downloads.onCreated.addListener((item) => {
     const reg = await getReg();
     const ids = Object.keys(reg);
     if (!ids.length) return;
-    // Serialized => at most one active request. Prefer the one that just submitted the kwik form.
-    let tabId = ids.find((id) => reg[id].state === 'kwik-submit');
-    if (!tabId) tabId = ids.find((id) => reg[id].downloadId == null);
+    // Serialized => at most one active request. Only attach to the request that just submitted the
+    // kwik form (state 'kwik-submit'), so an unrelated download started while our helper tab is still
+    // clearing Cloudflare on pahe.win/kwik is never misattributed to us.
+    const tabId = ids.find((id) => reg[id].state === 'kwik-submit');
     if (!tabId) return;
     reg[tabId].downloadId = item.id;
     reg[tabId].state = 'downloading';
