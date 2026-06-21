@@ -6,6 +6,12 @@ Normally, downloading an episode means: pick a quality in the **Download** dropd
 `pahe.win` countdown / "confirm you're not a robot" → click **Continue** → click **Download** on
 `kwik`. This extension does those hops for you in a background tab and shows a live progress toast.
 
+## What it looks like
+
+While the redirect chain runs, a small toast in the corner of the episode page narrates each stage:
+
+![Progress toast — a blue "Sending to your downloads…" toast with a spinner, then a green "Downloading …mp4" toast with a checkmark](docs/progress-toast.svg)
+
 ## How it works
 
 When you click any entry in an episode's **Download** dropdown, the extension cancels the normal
