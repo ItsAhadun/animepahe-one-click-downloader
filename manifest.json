@@ -1,21 +1,25 @@
 {
   "manifest_version": 3,
   "name": "AnimePahe One-Click Downloader",
-  "version": "0.1.0",
-  "description": "Turns the animepahe download flow (pahe.win → kwik → mp4) into a single click on the episode page.",
-  "permissions": ["downloads", "tabs", "storage"],
+  "version": "0.1.1",
+  "description": "Turns the animepahe download flow (pahe.win \u2192 kwik \u2192 mp4) into a single click on the episode page.",
+  "permissions": [
+    "downloads",
+    "storage",
+    "alarms"
+  ],
   "host_permissions": [
-    "*://animepahe.com/*",
-    "*://animepahe.org/*",
-    "*://animepahe.si/*",
-    "*://animepahe.pw/*",
-    "*://animepahe.ru/*",
-    "*://animepahe.moe/*",
-    "*://animepahe.ac/*",
-    "*://animepahe.im/*",
-    "*://pahe.win/*",
-    "*://kwik.cx/*",
-    "*://kwik.si/*"
+    "https://animepahe.com/*",
+    "https://animepahe.org/*",
+    "https://animepahe.si/*",
+    "https://animepahe.pw/*",
+    "https://animepahe.ru/*",
+    "https://animepahe.moe/*",
+    "https://animepahe.ac/*",
+    "https://animepahe.im/*",
+    "https://pahe.win/*",
+    "https://kwik.cx/*",
+    "https://kwik.si/*"
   ],
   "background": {
     "service_worker": "background.js"
@@ -23,32 +27,40 @@
   "content_scripts": [
     {
       "matches": [
-        "*://animepahe.com/play/*",
-        "*://animepahe.org/play/*",
-        "*://animepahe.si/play/*",
-        "*://animepahe.pw/play/*",
-        "*://animepahe.ru/play/*",
-        "*://animepahe.moe/play/*",
-        "*://animepahe.ac/play/*",
-        "*://animepahe.im/play/*"
+        "https://animepahe.com/play/*",
+        "https://animepahe.org/play/*",
+        "https://animepahe.si/play/*",
+        "https://animepahe.pw/play/*",
+        "https://animepahe.ru/play/*",
+        "https://animepahe.moe/play/*",
+        "https://animepahe.ac/play/*",
+        "https://animepahe.im/play/*"
       ],
-      "js": ["config.js", "content-play.js"],
+      "js": [
+        "config.js",
+        "content-play.js"
+      ],
       "run_at": "document_idle"
     },
     {
-      "matches": ["*://pahe.win/*"],
-      "js": ["config.js", "content-pahe.js"],
+      "matches": [
+        "https://pahe.win/*"
+      ],
+      "js": [
+        "config.js",
+        "content-pahe.js"
+      ],
       "run_at": "document_idle"
     },
     {
-      "matches": ["*://pahe.win/*"],
-      "js": ["content-pahe-main.js"],
-      "run_at": "document_start",
-      "world": "MAIN"
-    },
-    {
-      "matches": ["*://kwik.cx/*", "*://kwik.si/*"],
-      "js": ["config.js", "content-kwik.js"],
+      "matches": [
+        "https://kwik.cx/f/*",
+        "https://kwik.si/f/*"
+      ],
+      "js": [
+        "config.js",
+        "content-kwik.js"
+      ],
       "run_at": "document_idle"
     }
   ],

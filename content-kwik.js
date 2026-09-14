@@ -1,31 +1,45 @@
-// Runs on kwik /d/ pages (inside the hidden helper tab).
-// The page's own JS has already built the real <form> (action + hidden _token) by the time we run,
-// so we just submit it. Because we're ON the page, the POST carries the correct action, _token,
-// Referer and cookies -> server replies 302 -> .mp4, which the browser downloads as an attachment.
-(() => {
+// Submit only a validated download token, and only inside an authorized helper.
+(async () => {
+  const allowed = await chrome.runtime.sendMessage({ type: 'APD_HELPER', stage: 'kwik' }).catch(() => null);
+  if (!allowed || !allowed.ok) return;
   const CFG = globalThis.APD_CONFIG;
   const t0 = Date.now();
-
-  (function poll() {
-    const btn = document.querySelector(CFG.selectors.kwik.submitBtn);
-    const form = (btn && btn.form) || document.querySelector(CFG.selectors.kwik.form);
-    const token = document.querySelector(CFG.selectors.kwik.tokenInput);
-
-    if (form && token && token.value) {
-      // Tell the SW we're about to trigger the download so it can attach the next onCreated event.
-      // Pass the size shown on the button (e.g. "139.54 MB") along for the progress toast.
-      const sizeMatch = ((btn && btn.textContent) || '').match(/\(([^)]+)\)/);
-      chrome.runtime.sendMessage(
-        { type: 'APD_KWIK_READY', detail: sizeMatch ? '(' + sizeMatch[1] + ')' : '' },
-        () => void chrome.runtime.lastError
-      );
-      form.submit();
+  function validate(form) {
+    try {
+      const action = new URL(form.getAttribute('action') || '', location.href);
+      if (action.origin !== location.origin || action.protocol !== 'https:' ||
+          action.username || action.password || action.search || action.hash ||
+          !/^\/d\/[A-Za-z0-9_-]+$/.test(action.pathname) ||
+          (form.getAttribute('method') || '').toLowerCase() !== 'post' ||
+          !['', '_self'].includes(form.getAttribute('target') || '')) return null;
+      const fields = Array.from(form.elements).filter(el => el.name && !el.disabled);
+      if (fields.length !== 1 || fields[0].tagName !== 'INPUT' ||
+          fields[0].type !== 'hidden' || fields[0].name !== '_token' ||
+          !fields[0].value || fields[0].value.length > 4096) return null;
+      return { action: action.href, token: fields[0].value };
+    } catch { return null; }
+  }
+  async function poll() {
+    const forms = Array.from(document.forms).filter(form => validate(form));
+    if (forms.length === 1) {
+      const reply = await chrome.runtime.sendMessage({ type: 'APD_KWIK_READY' }).catch(() => null);
+      if (!reply || !reply.ok) return;
+      const data = validate(forms[0]);
+      if (!data) return;
+      const clean = document.createElement('form');
+      clean.method = 'POST'; clean.action = data.action; clean.target = '_self';
+      const input = document.createElement('input');
+      input.type = 'hidden'; input.name = '_token'; input.value = data.token;
+      clean.appendChild(input);
+      document.documentElement.appendChild(clean);
+      HTMLFormElement.prototype.submit.call(clean);
       return;
     }
     if (Date.now() - t0 > CFG.behavior.kwikMaxWaitMs) {
-      chrome.runtime.sendMessage({ type: 'APD_FAIL', stage: 'kwik' }, () => void chrome.runtime.lastError);
+      await chrome.runtime.sendMessage({ type: 'APD_FAIL' }).catch(() => null);
       return;
     }
     setTimeout(poll, CFG.behavior.kwikScanIntervalMs);
-  })();
+  }
+  await poll();
 })();

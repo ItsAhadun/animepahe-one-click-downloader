@@ -12,7 +12,7 @@
     'click',
     (e) => {
       const a = e.target.closest(optionSelector);
-      if (!a) return;
+      if (!a || !e.isTrusted || e.button !== 0) return;
       e.preventDefault();
       e.stopPropagation();
       showStatus('starting');

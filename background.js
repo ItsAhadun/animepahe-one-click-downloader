@@ -1,161 +1,127 @@
-// Service worker: orchestrates the hidden helper tab through pahe.win -> kwik -> .mp4.
-//
-// The MV3 service worker can be terminated between events, so all in-flight state lives in
-// chrome.storage.session (re-read on every event) rather than in module variables.
-//
-// Requests are serialized (one in flight at a time; extra clicks queue) because
-// chrome.downloads.onCreated does NOT reliably report the initiating tab — with a single active
-// request, matching the new download to its helper tab is unambiguous.
 importScripts('config.js');
 const CFG = globalThis.APD_CONFIG;
-const B = CFG.behavior;
-
-const REG_KEY = 'apd_registry'; // { [helperTabId]: { originTabId, state, startedAt, downloadId } }
-const QUEUE_KEY = 'apd_queue'; // [ { paheUrl, originTabId } ]
-
-const getReg = async () => (await chrome.storage.session.get(REG_KEY))[REG_KEY] || {};
-const setReg = (reg) => chrome.storage.session.set({ [REG_KEY]: reg });
-const getQueue = async () => (await chrome.storage.session.get(QUEUE_KEY))[QUEUE_KEY] || [];
-const setQueue = (q) => chrome.storage.session.set({ [QUEUE_KEY]: q });
-
-async function hasActive() {
-  return Object.keys(await getReg()).length > 0;
+const KEY = 'apd_requests';
+let pending = Promise.resolve();
+function serial(fn) {
+  const result = pending.then(fn);
+  pending = result.catch(() => {});
+  return result;
 }
-
-async function notify(originTabId, state, detail) {
-  if (originTabId == null) return;
+const read = async () => (await chrome.storage.session.get(KEY))[KEY] || {};
+const write = value => chrome.storage.session.set({ [KEY]: value });
+function parsed(value) {
   try {
-    await chrome.tabs.sendMessage(originTabId, { type: 'APD_STATUS', state, detail });
-  } catch (e) {
-    /* origin tab gone; ignore */
-  }
+    const u = new URL(value);
+    return u.protocol === 'https:' && !u.username && !u.password && !u.port ? u : null;
+  } catch { return null; }
 }
-
-// Start the next queued request if nothing is currently active.
-async function pump() {
-  if (await hasActive()) return;
-  const q = await getQueue();
-  if (!q.length) return;
-  const next = q.shift();
-  await setQueue(q);
-  await beginRequest(next);
+function play(value) {
+  const u = parsed(value);
+  return !!u && CFG.animepaheTlds.some(tld => u.hostname === 'animepahe.' + tld) && u.pathname.startsWith('/play/');
 }
-
-async function beginRequest({ paheUrl, originTabId }) {
-  const tab = await chrome.tabs.create({ url: paheUrl, active: false });
-  const reg = await getReg();
-  reg[tab.id] = { originTabId, state: 'pahe', startedAt: Date.now(), downloadId: null };
-  await setReg(reg);
-  await notify(originTabId, 'opening');
-  // Watchdog: if this request hasn't produced a download in time, reveal/clean it up.
-  setTimeout(() => failRequest(tab.id), B.overallTimeoutMs);
+function pahe(value) {
+  const u = parsed(value);
+  return !!u && u.hostname === 'pahe.win';
 }
-
-async function failRequest(tabId) {
-  const reg = await getReg();
-  const entry = reg[tabId];
-  if (!entry || entry.downloadId != null) return; // already resolved / download is underway
-  await notify(entry.originTabId, 'manual');
-  if (B.revealTabOnFailure) {
-    try {
-      await chrome.tabs.update(tabId, { active: true });
-      const t = await chrome.tabs.get(tabId);
-      await chrome.windows.update(t.windowId, { focused: true });
-    } catch (e) {
-      /* tab gone */
-    }
-  }
-  delete reg[tabId];
-  await setReg(reg);
-  pump();
+function kwik(value) {
+  const u = parsed(value);
+  return !!u && ['kwik.cx', 'kwik.si'].includes(u.hostname) && /^\/f\/[A-Za-z0-9_-]+$/.test(u.pathname) && !u.search && !u.hash;
 }
-
-async function closeHelper(tabId) {
-  const reg = await getReg();
-  if (!reg[tabId]) return;
-  delete reg[tabId];
-  await setReg(reg);
+async function notify(entry, state) {
   try {
-    await chrome.tabs.remove(Number(tabId));
-  } catch (e) {
-    /* already closed */
-  }
-  pump();
+    await chrome.tabs.sendMessage(entry.originTabId, { type: 'APD_STATUS', state }, { documentId: entry.originDocumentId });
+  } catch { /* Origin document has closed or navigated. */ }
 }
-
-// --- messages from content scripts ---
-chrome.runtime.onMessage.addListener((msg, sender) => {
-  (async () => {
-    if (!msg) return;
-
+async function finish(id, manual) {
+  const reg = await read();
+  const entry = reg[id];
+  if (!entry) return;
+  delete reg[id];
+  await write(reg);
+  await chrome.alarms.clear('apd:' + id);
+  if (manual) await notify(entry, 'manual');
+  try {
+    if (manual) await chrome.tabs.update(Number(id), { active: true });
+    else await chrome.tabs.remove(Number(id));
+  } catch { /* Already closed. */ }
+}
+chrome.runtime.onMessage.addListener((msg, sender, respond) => {
+  serial(async () => {
+    if (!msg || sender.id !== chrome.runtime.id || sender.frameId !== 0 || !sender.tab || !sender.documentId) return { ok: false };
     if (msg.type === 'APD_START') {
-      const q = await getQueue();
-      q.push({ paheUrl: msg.paheUrl, originTabId: sender.tab ? sender.tab.id : null });
-      await setQueue(q);
-      pump();
-      return;
+      if (!play(sender.url) || !pahe(msg.paheUrl)) return { ok: false };
+      const reg = await read();
+      if (Object.keys(reg).length >= 10) return { ok: false };
+      const tab = await chrome.tabs.create({ url: msg.paheUrl, active: false });
+      const entry = { originTabId: sender.tab.id, originDocumentId: sender.documentId, state: 'pahe', paheUrl: msg.paheUrl };
+      reg[tab.id] = entry;
+      await write(reg);
+      await chrome.alarms.create('apd:' + tab.id, { when: Date.now() + CFG.behavior.overallTimeoutMs });
+      await notify(entry, 'opening');
+      return { ok: true };
     }
-
-    const tabId = sender.tab ? sender.tab.id : null;
-    if (tabId == null) return;
-    const reg = await getReg();
-    if (!reg[tabId]) return;
-
-    if (msg.type === 'APD_PROGRESS') {
-      await notify(reg[tabId].originTabId, msg.stage);
-    } else if (msg.type === 'APD_KWIK_READY') {
-      reg[tabId].state = 'kwik-submit';
-      await setReg(reg);
-      await notify(reg[tabId].originTabId, 'submitting', msg.detail);
-    } else if (msg.type === 'APD_FAIL') {
-      await failRequest(tabId);
+    const reg = await read();
+    const entry = reg[sender.tab.id];
+    if (!entry) return { ok: false };
+    const onPahe = pahe(sender.url) && sender.url === entry.paheUrl;
+    const onKwik = kwik(sender.url) && sender.url === entry.kwikUrl;
+    if (msg.type === 'APD_HELPER') {
+      if (msg.stage === 'pahe' && onPahe && entry.state === 'pahe') return { ok: true };
+      if (msg.stage === 'kwik' && onKwik && entry.state === 'resolving') {
+        entry.kwikDocumentId = sender.documentId;
+        entry.state = 'kwik';
+        await write(reg);
+        return { ok: true };
+      }
     }
-  })();
-  return false;
+    if (msg.type === 'APD_PROGRESS' && onPahe && entry.state === 'pahe' && kwik(msg.url)) {
+      entry.state = 'resolving';
+      entry.kwikUrl = msg.url;
+      await write(reg);
+      await notify(entry, 'resolving');
+      return { ok: true };
+    }
+    if (msg.type === 'APD_KWIK_READY' && onKwik && entry.state === 'kwik' && entry.kwikDocumentId === sender.documentId) {
+      entry.state = 'submitted';
+      await write(reg);
+      await notify(entry, 'submitting');
+      return { ok: true };
+    }
+    if (msg.type === 'APD_FAIL' && (onPahe || onKwik)) await finish(sender.tab.id, true);
+    return { ok: false };
+  }).then(respond, () => respond({ ok: false }));
+  return true;
 });
-
-// --- download lifecycle ---
-chrome.downloads.onCreated.addListener((item) => {
-  (async () => {
-    const reg = await getReg();
-    const ids = Object.keys(reg);
-    if (!ids.length) return;
-    // Serialized => at most one active request. Only attach to the request that just submitted the
-    // kwik form (state 'kwik-submit'), so an unrelated download started while our helper tab is still
-    // clearing Cloudflare on pahe.win/kwik is never misattributed to us.
-    const tabId = ids.find((id) => reg[id].state === 'kwik-submit');
-    if (!tabId) return;
-    reg[tabId].downloadId = item.id;
-    reg[tabId].state = 'downloading';
-    await setReg(reg);
-    await notify(reg[tabId].originTabId, 'started');
-    // Don't close immediately (would abort the in-flight request). Fallback close after a delay.
-    setTimeout(() => closeHelper(tabId), B.closeTabAfterMs);
-  })();
+// Never inspect or publish filenames. Require an exact helper referrer.
+chrome.downloads.onCreated.addListener(item => {
+  serial(async () => {
+    if (!parsed(item.url) || item.mime !== 'video/mp4') return;
+    const reg = await read();
+    const matches = Object.entries(reg).filter(([, e]) => e.state === 'submitted' && e.kwikUrl === item.referrer);
+    if (matches.length !== 1) return;
+    const [id, entry] = matches[0];
+    entry.downloadId = item.id;
+    entry.state = 'downloading';
+    await write(reg);
+    await chrome.alarms.clear('apd:' + id);
+    await notify(entry, 'started');
+  }).catch(() => {});
 });
-
-chrome.downloads.onChanged.addListener((delta) => {
-  (async () => {
-    const reg = await getReg();
-    const tabId = Object.keys(reg).find((id) => reg[id].downloadId === delta.id);
-    if (!tabId) return;
-    const fname = delta.filename && delta.filename.current;
-    if (fname) {
-      await notify(reg[tabId].originTabId, 'downloading', fname.split(/[\\/]/).pop());
-    }
-    const done = fname || (delta.state && delta.state.current === 'complete');
-    if (done) closeHelper(tabId); // the browser now owns the file; the helper tab can go
-  })();
+chrome.downloads.onChanged.addListener(delta => {
+  serial(async () => {
+    if (!delta.state || !['complete', 'interrupted'].includes(delta.state.current)) return;
+    const found = Object.entries(await read()).find(([, e]) => e.downloadId === delta.id);
+    if (found) await finish(found[0], delta.state.current === 'interrupted');
+  }).catch(() => {});
 });
-
-// Clean up the registry if a helper tab is closed (by us or the user).
-chrome.tabs.onRemoved.addListener((tabId) => {
-  (async () => {
-    const reg = await getReg();
-    if (reg[tabId]) {
-      delete reg[tabId];
-      await setReg(reg);
-      pump();
-    }
-  })();
+chrome.alarms.onAlarm.addListener(alarm => {
+  if (alarm.name.startsWith('apd:')) serial(() => finish(alarm.name.slice(4), true)).catch(() => {});
+});
+chrome.tabs.onRemoved.addListener(id => {
+  serial(async () => {
+    const reg = await read();
+    delete reg[id];
+    await write(reg);
+    await chrome.alarms.clear('apd:' + id);
+  }).catch(() => {});
 });
