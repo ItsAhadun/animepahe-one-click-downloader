@@ -3,7 +3,9 @@
 // page (anchor href first, then any <script>/HTML) and navigate straight to it. We go to the URL
 // as-found (the kwik /f/ "file" page, which itself carries the DOWNLOAD form) rather than rewriting
 // to /d/ — /d/ is the form's POST target and visiting it via GET can fail.
-(() => {
+(async () => {
+  const allowed = await chrome.runtime.sendMessage({ type: 'APD_HELPER', stage: 'pahe' }).catch(() => null);
+  if (!allowed || !allowed.ok) return;
   const CFG = globalThis.APD_CONFIG;
   const KWIK_RE = CFG.kwikRe;
   const t0 = Date.now();
@@ -24,10 +26,11 @@
     return m ? m[0] : null;
   }
 
-  (function poll() {
+  (async function poll() {
     const url = findKwikUrl();
     if (url) {
-      chrome.runtime.sendMessage({ type: 'APD_PROGRESS', stage: 'resolving' }, () => void chrome.runtime.lastError);
+      const reply = await chrome.runtime.sendMessage({ type: 'APD_PROGRESS', stage: 'resolving', url }).catch(() => null);
+      if (!reply || !reply.ok) return;
       location.href = url; // navigate the helper tab to the kwik file page (carries the DOWNLOAD form)
       return;
     }

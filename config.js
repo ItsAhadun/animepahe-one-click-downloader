@@ -27,7 +27,7 @@ globalThis.APD_CONFIG = {
 
   // Matches a kwik file/download URL in either /f/ (file) or /d/ (download) form.
   // Verified live against e.g. https://kwik.cx/f/t001hrrIKo6n
-  kwikRe: /https?:\/\/kwik\.(?:cx|si)\/[fd]\/[A-Za-z0-9_-]+/,
+  kwikRe: /https:\/\/kwik\.(?:cx|si)\/[fd]\/[A-Za-z0-9_-]+/,
 
   behavior: {
     paheScanIntervalMs: 500,
